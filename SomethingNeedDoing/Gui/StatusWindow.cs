@@ -146,6 +146,8 @@ public class StatusWindow : Window
     private void DrawTriggerEventsSection()
     {
         ImGuiEx.Text(ImGuiColors.DalamudOrange, "Registered Trigger Events".Loc());
+        if (!C.AllowTriggerAutoRun)
+            ImGuiEx.TextWrapped(ImGuiColors.DalamudGrey, "Trigger auto-run is off: macro-level triggers below will not start their macros.".Loc());
         ImGui.Spacing();
 
         var triggerEvents = _triggerEventManager.EventHandlers;

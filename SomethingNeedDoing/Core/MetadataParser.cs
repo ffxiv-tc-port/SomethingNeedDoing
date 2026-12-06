@@ -31,6 +31,10 @@ public class MetadataParser(DependencyFactory dependencyFactory)
     /// <param name="content">The macro content to parse.</param>
     /// <param name="previousMetadata">Optional: previous MacroMetadata to preserve config values.</param>
     /// <returns>The parsed metadata.</returns>
+    /// <remarks>
+    /// 回傳值的 <see cref="MacroMetadata.TriggerEvents"/> 一律是空的：腳本自帶的觸發器只放進
+    /// <see cref="MacroMetadata.RequestedTriggerEvents"/>。呼叫端換掉巨集的 Metadata 前要先 <see cref="KeepUserTriggers"/>。
+    /// </remarks>
     public MacroMetadata ParseMetadata(string content, MacroMetadata? previousMetadata = null)
     {
         var match = MetadataBlockRegex.Match(content);
@@ -58,7 +62,7 @@ public class MetadataParser(DependencyFactory dependencyFactory)
             {
                 if (triggers is List<object> triggerList)
                 {
-                    metadata.TriggerEvents = [.. triggerList
+                    metadata.RequestedTriggerEvents = [.. triggerList
                         .Select(t => t.ToString())
                         .Where(t => !string.IsNullOrEmpty(t))
                         .Select(t => Enum.TryParse<TriggerEvent>(t, true, out var trigger) ? trigger : TriggerEvent.None)
@@ -72,7 +76,10 @@ public class MetadataParser(DependencyFactory dependencyFactory)
 
             if (yaml.TryGetValue("plugins_to_disable", out var pluginsToDisable))
                 if (pluginsToDisable is List<object> disableList)
+                {
                     metadata.PluginsToDisable = [.. disableList.Select(p => p.ToString() ?? string.Empty).Where(p => !string.IsNullOrEmpty(p))];
+                    metadata.RequestedPluginsToDisable = [.. metadata.PluginsToDisable];
+                }
 
             if (yaml.TryGetValue("crafting_loop", out var craftingLoop))
                 metadata.CraftingLoop = craftingLoop?.ToString()?.ToLower() == "true";
@@ -111,6 +118,12 @@ public class MetadataParser(DependencyFactory dependencyFactory)
 
         return metadata;
     }
+
+    /// <summary>
+    /// 把使用者勾的觸發器從現有 Metadata 搬到新解析出的 Metadata；不搬的話訂閱還在、設定頁卻顯示沒勾。
+    /// </summary>
+    public static void KeepUserTriggers(MacroMetadata parsed, MacroMetadata current)
+        => parsed.TriggerEvents = [.. current.TriggerEvents];
 
     /// <summary>
     /// Writes metadata to macro content.

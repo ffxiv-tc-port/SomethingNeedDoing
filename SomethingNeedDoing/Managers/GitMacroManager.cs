@@ -21,6 +21,7 @@ public class GitMacroManager : IDisposable
         }
     };
     private readonly TimeSpan _updateCooldown = TimeSpan.FromMinutes(5);
+    private volatile bool _disposed;
 
     /// <summary>
     /// Event raised when a macro is updated.
@@ -54,10 +55,13 @@ public class GitMacroManager : IDisposable
     /// <summary>
     /// Initializes all Git macros by loading them from config and checking for updates.
     /// </summary>
+    /// <remarks>只有這個載入批次看「自動更新」勾選；匯入、通知鈴的手動更新、版本歷史還原都不受它限制。</remarks>
     public async Task UpdateAllMacros()
     {
         await CheckForUpdates();
-        await Task.WhenAll([.. C.Macros.Where(m => m.GitInfo.HasUpdate).Select(m => UpdateMacro(m, null))]);
+        foreach (var m in C.Macros.Where(m => m.GitInfo.HasUpdate && !m.GitInfo.AutoUpdate))
+            FrameworkLogger.Info($"Auto Update is off for {m.Name}; update left for a manual update");
+        await Task.WhenAll([.. C.Macros.Where(m => m.GitInfo.HasUpdate && m.GitInfo.AutoUpdate).Select(m => UpdateMacro(m, null))]);
     }
 
     /// <summary>
@@ -83,8 +87,11 @@ public class GitMacroManager : IDisposable
         };
 
         await UpdateMacro(macro);
-        C.Macros.Add(macro);
-        C.Save();
+        await Svc.Framework.RunOnFrameworkThread(() =>
+        {
+            C.Macros.Add(macro);
+            C.Save();
+        });
 
         return macro;
     }
@@ -103,7 +110,7 @@ public class GitMacroManager : IDisposable
         };
 
         await UpdateMacro(macro);
-        C.Save();
+        await Svc.Framework.RunOnFrameworkThread(C.Save);
         return macro;
     }
 
@@ -133,8 +140,11 @@ public class GitMacroManager : IDisposable
         };
 
         await UpdateMacro(macro);
-        C.Macros.Add(macro);
-        C.Save();
+        await Svc.Framework.RunOnFrameworkThread(() =>
+        {
+            C.Macros.Add(macro);
+            C.Save();
+        });
 
         return macro;
     }
@@ -425,25 +435,57 @@ public class GitMacroManager : IDisposable
 
         var fileContent = await fileResponse.Content.ReadAsStringAsync();
 
-        // Store current trigger events, unsubscribe, update, and resubscribe
-        var currentTriggers = macro.Metadata.TriggerEvents.ToList();
-        _scheduler.StopMacro(macro.Id);
-        currentTriggers.ForEach(t => _scheduler.UnsubscribeFromTriggerEvent(macro, t));
+        if (_disposed || !await Svc.Framework.RunOnFrameworkThread(() => ApplyDownloadedContent(macro, fileContent, commitHash)))
+            return;
 
-        // Update the macro
+        try
+        {
+            await UpdateDependencies(macro);
+        }
+        finally
+        {
+            // 相依更新失敗時內容也已經換掉了：照樣存檔並刷新編輯器，免得舊緩衝區被存回去。
+            if (!_disposed)
+            {
+                await Svc.Framework.RunOnFrameworkThread(() =>
+                {
+                    if (_disposed) return;
+                    C.Save();
+                    MacroUpdated?.Invoke(this, new GitMacroUpdateEventArgs(macro));
+                });
+            }
+        }
+        FrameworkLogger.Info($"Successfully updated macro {macro.Name} to commit {commitHash}");
+    }
+
+    /// <summary>
+    /// 在框架執行緒上換掉巨集內容與中繼資料。觸發器、觸發器的介面設定與 <c>plugins_to_disable</c> 沿用使用者現有的，
+    /// 遠端要求的只記進 <c>Requested*</c> 等使用者在設定頁確認；觸發器集合不變，所以不必重新訂閱。
+    /// </summary>
+    private bool ApplyDownloadedContent(ConfigMacro macro, string fileContent, string commitHash)
+    {
+        if (_disposed)
+            return false;
+
+        _scheduler.StopMacro(macro.Id);
+
+        var previous = macro.Metadata;
+        var parsed = _metadataParser.ParseMetadata(fileContent, previous);
+        MetadataParser.KeepUserTriggers(parsed, previous);
+        parsed.PluginsToDisable = [.. previous.PluginsToDisable];
+        if (previous.TriggerEvents.Contains(TriggerEvent.OnAddonEvent))
+            parsed.AddonEventConfig = previous.AddonEventConfig;
+
         macro.Content = fileContent;
         macro.GitInfo.CommitHash = commitHash;
         macro.GitInfo.HasUpdate = false;
         macro.GitInfo.LastUpdateCheck = DateTime.Now;
-        macro.Metadata = _metadataParser.ParseMetadata(fileContent, macro.Metadata);
+        macro.Metadata = parsed;
 
-        // Update dependencies
-        await UpdateDependencies(macro);
-
-        currentTriggers.ForEach(t => _scheduler.SubscribeToTriggerEvent(macro, t));
-
-        C.Save();
-        FrameworkLogger.Info($"Successfully updated macro {macro.Name} to commit {commitHash}");
+        var pending = parsed.RequestedTriggerEvents.Where(t => !parsed.TriggerEvents.Contains(t)).ToList();
+        if (pending.Count > 0)
+            FrameworkLogger.Info($"Macro {macro.Name} asks for triggers [{string.Join(", ", pending)}]; not applied until confirmed in its settings");
+        return true;
     }
 
     /// <summary>
@@ -493,5 +535,9 @@ public class GitMacroManager : IDisposable
     }
 
     /// <inheritdoc/>
-    public void Dispose() => _httpClient.Dispose();
+    public void Dispose()
+    {
+        _disposed = true;
+        _httpClient.Dispose();
+    }
 }

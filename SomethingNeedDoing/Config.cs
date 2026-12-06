@@ -190,6 +190,16 @@ public class Config
     public int BeepCount { get; set; } = 3;
     #endregion
 
+    #region Triggers
+    /// <summary>
+    /// 總開關：關著時任何巨集層級觸發器都不會啟動巨集（勾選照樣保留）。預設關＝不讓事件自動接手。
+    /// </summary>
+    public bool AllowTriggerAutoRun { get; set; } = false;
+
+    /// <summary>「觸發器自動執行已預設關閉」的聊天提示是否已經顯示過（只提示一次）。</summary>
+    public bool TriggerAutoRunNoticeShown { get; set; } = false;
+    #endregion
+
     #region AutoRetainer Integration
     public List<ulong> ARCharacterPostProcessExcludedCharacters { get; set; } = [];
     #endregion

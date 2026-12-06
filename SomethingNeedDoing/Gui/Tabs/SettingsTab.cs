@@ -98,6 +98,14 @@ public static class SettingsTab
                 C.Save();
             }
             ImGuiEx.Tooltip("Requires the TataruPraise plugin. Uses its \"need help\" line rather than the \"macro finished\" one.".Loc());
+
+            var allowTriggers = C.AllowTriggerAutoRun;
+            if (ImGui.Checkbox("Allow triggers to run macros automatically".Loc(), ref allowTriggers))
+            {
+                C.AllowTriggerAutoRun = allowTriggers;
+                C.Save();
+            }
+            ImGuiEx.Tooltip("When off, no trigger ticked in a macro's settings (login, territory change, AutoRetainer post process, ...) will start that macro; the ticks are kept. Macros you start yourself are not affected.".Loc());
         });
 
         ImGuiUtils.Section("Crafting Settings".Loc(), () =>

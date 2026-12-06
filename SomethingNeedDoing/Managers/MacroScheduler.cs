@@ -37,6 +37,12 @@ public class MacroScheduler : IMacroScheduler, IDisposable
 
     private readonly HashSet<string> _functionTriggersRegistered = [];
 
+    /// <summary>總開關關著時被擋下的「巨集＋觸發器」組合；每組每次載入只記一行（OnUpdate 每幀都會來）。</summary>
+    private readonly ConcurrentDictionary<string, byte> _blockedTriggerLogged = [];
+
+    /// <summary>載入時判定要提示「觸發器自動執行已預設關閉」，等登入後在框架執行緒上印一次。</summary>
+    private volatile bool _triggerNoticePending;
+
     /// <summary>
     /// 上一次向 AutoRetainer 登記「角色後處理」是在哪一次框架更新（<see cref="IFramework.LastUpdateUTC"/>）；
     /// <c>null</c> 代表還沒登記過。
@@ -98,6 +104,23 @@ public class MacroScheduler : IMacroScheduler, IDisposable
             _disableablePlugins[plugin.InternalName] = plugin;
 
         SubscribeToTriggerEvents();
+
+        _triggerNoticePending = !C.AllowTriggerAutoRun && !C.TriggerAutoRunNoticeShown && C.Macros.Any(m => m.Metadata.TriggerEvents.Count > 0);
+    }
+
+    private void LogTriggerBlockedOnce(IMacro macro, TriggerEvent eventType)
+    {
+        if (_blockedTriggerLogged.TryAdd($"{macro.Id}|{eventType}", 0))
+            FrameworkLogger.Info($"觸發器自動執行已關閉：巨集 {macro.Name} 的 {eventType} 觸發不會啟動它（這一組本次載入只記一次）");
+    }
+
+    private void ShowTriggerNoticeOnce()
+    {
+        _triggerNoticePending = false;
+        C.TriggerAutoRunNoticeShown = true;
+        C.Save();
+        FrameworkLogger.Info("已提示使用者：觸發器自動執行預設關閉");
+        Svc.Chat.PrintMessage("觸發器自動執行已預設關閉，已勾選的觸發器暫時不會啟動巨集；要用請到 SND 設定 → 一般設定 開啟「允許觸發器自動執行巨集」。");
     }
 
     /// <inheritdoc/>
@@ -891,6 +914,13 @@ public class MacroScheduler : IMacroScheduler, IDisposable
                 return;
             }
 
+            // 唯一的「觸發器啟動巨集」入口：總開關關著就到此為止。
+            if (!C.AllowTriggerAutoRun)
+            {
+                LogTriggerBlockedOnce(macro, e.EventType);
+                return;
+            }
+
             if (_macroStates.ContainsKey(macro.Id))
             {
                 FrameworkLogger.Debug($"Skipping trigger event for macro {macro.Name} - cannot start");
@@ -982,6 +1012,9 @@ public class MacroScheduler : IMacroScheduler, IDisposable
     private long _combatStart = 0;
     private void OnFrameworkUpdate(IFramework framework)
     {
+        if (_triggerNoticePending && Svc.ClientState.IsLoggedIn)
+            ShowTriggerNoticeOnce();
+
         if (Svc.Condition[ConditionFlag.InCombat])
         {
             if (_combatStart == 0)
@@ -1113,6 +1146,13 @@ public class MacroScheduler : IMacroScheduler, IDisposable
 
     private void CheckCharacterPostProcess(IMacro macro)
     {
+        // 總開關關著就不向 AutoRetainer 登記：登記了卻不跑巨集，AutoRetainer 會一直等它結束。
+        if (!C.AllowTriggerAutoRun)
+        {
+            LogTriggerBlockedOnce(macro, TriggerEvent.OnAutoRetainerCharacterPostProcess);
+            return;
+        }
+
         if (C.ARCharacterPostProcessExcludedCharacters.Any(x => x == Svc.PlayerState.ContentId))
         {
             FrameworkLogger.Info($"Skipping post process macro {macro.Name} for current character.");
@@ -1150,6 +1190,22 @@ public class MacroScheduler : IMacroScheduler, IDisposable
         if (C.ARCharacterPostProcessExcludedCharacters.Any(x => x == Svc.PlayerState.ContentId))
         {
             FrameworkLogger.Info($"Skipping post process macro {macro.Name} for current character.");
+            return;
+        }
+
+        // 登記之後才關掉總開關：巨集不會被啟動，立刻告訴 AutoRetainer 做完了，免得它卡住等待。
+        if (!C.AllowTriggerAutoRun)
+        {
+            LogTriggerBlockedOnce(macro, TriggerEvent.OnAutoRetainerCharacterPostProcess);
+            try
+            {
+                if (_arApis.TryGetValue(macro.Id, out var arApi))
+                    arApi.FinishCharacterPostProcess();
+            }
+            catch (Exception ex)
+            {
+                FrameworkLogger.Warning($"觸發器自動執行已關閉，通知 AutoRetainer 結束巨集 {macro.Name} 的角色後處理失敗：{ex.InnerException?.Message ?? ex.Message}");
+            }
             return;
         }
 

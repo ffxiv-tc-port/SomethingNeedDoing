@@ -249,7 +249,9 @@ public class MacroSettingsSection(IMacroScheduler scheduler, DependencyFactory d
 
             if (ImGui.Button("Read Metadata from Content".Loc()))
             {
-                selectedMacro.Metadata = metadataParser.ParseMetadata(selectedMacro.Content);
+                var parsed = metadataParser.ParseMetadata(selectedMacro.Content);
+                MetadataParser.KeepUserTriggers(parsed, selectedMacro.Metadata);
+                selectedMacro.Metadata = parsed;
                 C.Save();
             }
             ImGuiEx.Tooltip("Reads metadata (author, version, description, dependencies, triggers) from the macro content and updates the settings.".Loc());
@@ -348,6 +350,19 @@ public class MacroSettingsSection(IMacroScheduler scheduler, DependencyFactory d
     {
         ImGuiUtils.Section("Trigger Events".Loc(), () =>
         {
+            if (!C.AllowTriggerAutoRun && selectedMacro.Metadata.TriggerEvents.Count > 0)
+                ImGuiEx.TextWrapped(ImGuiColors.DalamudOrange, "Trigger auto-run is off (Settings > General Settings): the triggers ticked below will not start this macro.".Loc());
+
+            var pendingTriggers = selectedMacro.Metadata.RequestedTriggerEvents.Where(t => !selectedMacro.Metadata.TriggerEvents.Contains(t)).Distinct().ToList();
+            if (pendingTriggers.Count > 0)
+            {
+                ImGuiEx.TextWrapped(ImGuiColors.DalamudYellow, "This script asks for these triggers: ??".Loc(string.Join(", ", pendingTriggers)));
+                if (ImGui.Button("Apply the triggers this script asks for".Loc()))
+                    selectedMacro.SetTriggerEvents(scheduler, selectedMacro.Metadata.TriggerEvents.Concat(pendingTriggers).ToList());
+                ImGuiEx.Tooltip("Triggers listed in the script's metadata never take effect by themselves. Applying them ticks them below; a ticked trigger starts this macro automatically when its event happens (only while trigger auto-run is on).".Loc());
+                ImGui.Spacing();
+            }
+
             var events = new List<TriggerEvent>(selectedMacro.Metadata.TriggerEvents);
             if (ImGuiUtils.EnumCheckboxes(ref events, [TriggerEvent.None]))
                 selectedMacro.SetTriggerEvents(scheduler, events);
@@ -451,6 +466,18 @@ public class MacroSettingsSection(IMacroScheduler scheduler, DependencyFactory d
     {
         ImGuiUtils.Section("Plugin Conflicts".Loc(), () =>
         {
+            var pendingDisable = selectedMacro.Metadata.RequestedPluginsToDisable.Where(p => !selectedMacro.Metadata.PluginsToDisable.Contains(p)).Distinct().ToList();
+            if (pendingDisable.Count > 0)
+            {
+                ImGuiEx.TextWrapped(ImGuiColors.DalamudYellow, "This script asks to disable these plugins while it runs: ??".Loc(string.Join(", ", pendingDisable)));
+                if (ImGui.Button("Apply the plugins this script asks to disable".Loc()))
+                {
+                    selectedMacro.Metadata.PluginsToDisable = [.. selectedMacro.Metadata.PluginsToDisable.Concat(pendingDisable)];
+                    C.Save();
+                }
+                ImGui.Spacing();
+            }
+
             ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
             if (ImGuiEx.Combo("##DisableablePluginSelector", ref _pluginToDisable, _disableablePluginNames))
             {

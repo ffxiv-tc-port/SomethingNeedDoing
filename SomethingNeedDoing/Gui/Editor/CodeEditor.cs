@@ -1,7 +1,9 @@
 ﻿using Dalamud.Interface;
 using Dalamud.Interface.Utility.Raii;
 using DalamudCodeEditor;
+using SomethingNeedDoing.Core.Events;
 using SomethingNeedDoing.Core.Interfaces;
+using SomethingNeedDoing.Managers;
 using System.Threading;
 using System.Threading.Tasks;
 using TextEditor = DalamudCodeEditor.TextEditor.Editor;
@@ -16,6 +18,7 @@ public class CodeEditor : IDisposable
     private readonly LuaLanguageDefinition _lua;
     private readonly TextEditor _editor = new();
     private readonly MetadataParser _metadataParser;
+    private readonly GitMacroManager _gitManager;
     private readonly Dictionary<MacroType, LanguageDefinition> _languages;
 
     private IMacro? macro = null;
@@ -24,12 +27,27 @@ public class CodeEditor : IDisposable
     // 內容含不成對的代理字元時強制唯讀：編輯器只能顯示成 U+FFFD，存回會改掉使用者的內容。
     private bool _forceReadOnly;
 
-    public CodeEditor(LuaLanguageDefinition lua, MetadataParser metadataParser)
+    public CodeEditor(LuaLanguageDefinition lua, MetadataParser metadataParser, GitMacroManager gitManager)
     {
         _lua = lua;
         _metadataParser = metadataParser;
+        _gitManager = gitManager;
         _languages = new() { { MacroType.Lua, _lua }, { MacroType.Native, new NativeMacroLanguageDefinition() } };
         Config.ConfigFileChanged += RefreshContent;
+        _gitManager.MacroUpdated += OnGitMacroUpdated;
+    }
+
+    /// <summary>
+    /// Git 更新換掉了正在編輯的那一支：重新載入，否則下一次按鍵會把舊緩衝區存回去蓋掉更新。
+    /// 事件在框架執行緒上發出，與 <see cref="Draw"/> 同一條執行緒。
+    /// </summary>
+    private void OnGitMacroUpdated(object? sender, GitMacroUpdateEventArgs e)
+    {
+        if (macro?.Id != e.Macro.Id)
+            return;
+        _debounceCts?.Cancel();
+        LoadContent(macro);
+        _editor.UndoManager.Clear();
     }
 
     public int Lines => _editor.Buffer.LineCount;
@@ -129,9 +147,7 @@ public class CodeEditor : IDisposable
                             if (MetadataParser.MetadataBlockRegex.IsMatch(content))
                             {
                                 var newMetadata = _metadataParser.ParseMetadata(content);
-
-                                if (configMacro.Metadata.TriggerEvents is { Count: > 0 } existingEvents)
-                                    newMetadata.TriggerEvents = existingEvents;
+                                MetadataParser.KeepUserTriggers(newMetadata, configMacro.Metadata);
 
                                 if (!MetadataEquals(configMacro.Metadata, newMetadata))
                                 {
@@ -160,6 +176,7 @@ public class CodeEditor : IDisposable
         _debounceCts?.Cancel();
         _debounceCts?.Dispose();
         Config.ConfigFileChanged -= RefreshContent;
+        _gitManager.MacroUpdated -= OnGitMacroUpdated;
     }
 
     private static bool MetadataEquals(MacroMetadata m1, MacroMetadata m2)
@@ -173,8 +190,10 @@ public class CodeEditor : IDisposable
                m1.CraftingLoop == m2.CraftingLoop &&
                m1.CraftLoopCount == m2.CraftLoopCount &&
                m1.TriggerEvents.SequenceEqual(m2.TriggerEvents) &&
+               m1.RequestedTriggerEvents.SequenceEqual(m2.RequestedTriggerEvents) &&
                m1.PluginDependecies.SequenceEqual(m2.PluginDependecies) &&
                m1.PluginsToDisable.SequenceEqual(m2.PluginsToDisable) &&
+               m1.RequestedPluginsToDisable.SequenceEqual(m2.RequestedPluginsToDisable) &&
                ConfigsEqual(m1.Configs, m2.Configs);
     }
 
