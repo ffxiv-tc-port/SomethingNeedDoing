@@ -248,7 +248,9 @@ public class MacrosTab(IMacroScheduler scheduler, MacroEditor macroEditor, GitMa
                 var folderCount = C.GetMacroCount(folderPath);
                 var isSelected = _state.SelectedFolderId == folderPath;
 
-                if (ImGui.Selectable($"📁 {folderPath} ({folderCount})", isSelected))
+                ImGuiEx.Icon(FontAwesomeHelper.IconFolder);
+                ImGui.SameLine();
+                if (ImGui.Selectable($"{folderPath} ({folderCount})", isSelected))
                 {
                     _state.SelectedFolderId = folderPath;
                     _state.SelectedMacroId = string.Empty;
