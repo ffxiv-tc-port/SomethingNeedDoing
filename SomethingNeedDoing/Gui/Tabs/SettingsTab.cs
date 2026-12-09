@@ -4,6 +4,7 @@ using Dalamud.Interface.Utility.Raii;
 using ECommons.ImGuiMethods;
 using ECommons.LanguageHelpers;
 using SomethingNeedDoing.Gui.Modals;
+using TcUiKit;
 
 namespace SomethingNeedDoing.Gui.Tabs;
 public static class SettingsTab
@@ -269,11 +270,10 @@ public static class SettingsTab
 
         ImGuiUtils.Section("Legacy Macro Import".Loc(), () =>
         {
-            ImGui.TextWrapped("Import macros from the old version of ??. These are not guaranteed to work any more but can be imported as a reference.\nYou can copy an old config to clipboard and click the import button, or it will automatically attempt to find the old config file.".Loc(P.Name));
-            ImGui.Spacing();
-
             if (ImGuiUtils.IconButton(FontAwesomeHelper.IconImport, "Import".Loc()))
                 MigrationModal.Open(ImGui.GetClipboardText());
+            if (TcUi.InfoMarker())
+                TcUi.Tooltip("Import macros from the old version of ??. These are not guaranteed to work any more but can be imported as a reference.\nYou can copy an old config to clipboard and click the import button, or it will automatically attempt to find the old config file.".Loc(P.Name));
         });
     }
 
@@ -283,12 +283,7 @@ public static class SettingsTab
     /// <remarks>舊選項畫的是設定值複本、不寫回，使用者存的值原樣保留。</remarks>
     private static void NoEffectMark(string note)
     {
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-        {
-            using var tooltip = ImRaii.Tooltip();
-            using var wrap = ImRaii.TextWrapPos(ImGui.GetFontSize() * 30);
-            ImGui.TextUnformatted(note);
-        }
+        TcUi.HoverTip(note);
         ImGui.SameLine();
         ImGuiEx.Text(ImGuiColors.DalamudGrey, "(No effect)".Loc());
     }
