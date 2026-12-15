@@ -36,6 +36,10 @@ public class NLuaMacroEngine(LuaModuleManager moduleManager, CleanupManager clea
 
     private readonly ConcurrentDictionary<string, TemporaryMacro> _temporaryMacros = [];
     private readonly ConcurrentDictionary<string, Lua> _activeLuaEnvironments = [];
+    private CancellationTokenSource _detachedCts = new();
+
+    /// <summary>停下所有用 <c>Engines.Run</c> 起的內容；它們不在排程器的登記表裡，逐支停止碰不到。</summary>
+    public void StopDetached() => Interlocked.Exchange(ref _detachedCts, new CancellationTokenSource()).Cancel();
 
     /// <inheritdoc/>
     public IMacro? GetTemporaryMacro(string macroId) => _temporaryMacros.TryGetValue(macroId, out var macro) ? macro : null;
@@ -49,18 +53,13 @@ public class NLuaMacroEngine(LuaModuleManager moduleManager, CleanupManager clea
         public IMacro Macro { get; } = macro;
         public LuaFunction? LuaGenerator { get; set; }
         public CancellationTokenSource CancellationSource { get; } = new();
-        public ManualResetEventSlim PauseEvent { get; } = new(true);
         public Task? ExecutionTask { get; set; }
 
-        public void Dispose()
-        {
-            CancellationSource.Dispose();
-            PauseEvent.Dispose();
-        }
+        public void Dispose() => CancellationSource.Dispose();
     }
 
     /// <inheritdoc/>
-    public async Task StartMacro(IMacro macro, CancellationToken token, TriggerEventArgs? triggerArgs = null, int _ = 0)
+    public async Task StartMacro(IMacro macro, IMacroInstance instance, CancellationToken token, TriggerEventArgs? triggerArgs = null, int _ = 0)
     {
         if (macro.Type != MacroType.Lua)
             throw new ArgumentException("This engine only supports Lua macros", nameof(macro));
@@ -72,7 +71,7 @@ public class NLuaMacroEngine(LuaModuleManager moduleManager, CleanupManager clea
 
         try
         {
-            state.ExecutionTask = ExecuteMacro(state, token, triggerArgs);
+            state.ExecutionTask = ExecuteMacro(state, instance, token, triggerArgs);
             await state.ExecutionTask;
         }
         catch (Exception ex)
@@ -82,15 +81,16 @@ public class NLuaMacroEngine(LuaModuleManager moduleManager, CleanupManager clea
         }
     }
 
-    private async Task ExecuteMacro(MacroInstance macro, CancellationToken externalToken, TriggerEventArgs? triggerArgs = null, int _ = 0)
+    private async Task ExecuteMacro(MacroInstance macro, IMacroInstance instance, CancellationToken externalToken, TriggerEventArgs? triggerArgs = null, int _ = 0)
     {
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(externalToken, macro.CancellationSource.Token);
         var token = linkedCts.Token;
 
+        Lua? lua = null;
         try
         {
             FrameworkLogger.Debug($"Starting Lua macro execution for macro {macro.Macro.Id}");
-            using var lua = new Lua();
+            lua = new Lua();
             lua.State.Encoding = Encoding.UTF8;
 
             lua.LoadCLRPackage();
@@ -106,8 +106,8 @@ public class NLuaMacroEngine(LuaModuleManager moduleManager, CleanupManager clea
 
             var engines = new List<IEngine>
             {
-                new NativeEngine(parser),
-                new LuaEngine(this)
+                new NativeEngine(parser, macro.Macro),
+                new LuaEngine(this, macro.Macro)
             };
 
             if (engines[0] is NativeEngine nativeEngine)
@@ -119,13 +119,17 @@ public class NLuaMacroEngine(LuaModuleManager moduleManager, CleanupManager clea
                     LoopControlRequested?.Invoke(this, e);
             }
 
-            var enginesModule = new EnginesModule(engines);
+            // 給的是這一輪的 token：排程器在巨集正常跑完時也會取消自己那個來源，那不該停掉起出去的內容。
+            var enginesModule = new EnginesModule(engines, token, _detachedCts.Token);
             enginesModule.Register(lua);
             new ConfigModule(macro.Macro).Register(lua);
 
-            _activeLuaEnvironments[macro.Macro.Id] = lua; // for function triggers to access the same state
-
             await LoadDependenciesIntoScope(lua, macro.Macro);
+            // for function triggers to access the same state
+            // 一定在相依載完之後：載入跑在執行緒池，先登記的話觸發器會同時從框架執行緒進同一個環境。
+            _activeLuaEnvironments[macro.Macro.Id] = lua;
+            // 卸載窗內這個轉派會就地跑在呼叫端執行緒上，等於沒有轉派。
+            FrameworkUnloadGuard.ThrowIfUnloading(macro.Macro.Name, token);
             await Svc.Framework.RunOnTick(async () =>
             {
                 try
@@ -142,19 +146,25 @@ public class NLuaMacroEngine(LuaModuleManager moduleManager, CleanupManager clea
                         try
                         {
                             // Wait if paused
-                            macro.PauseEvent.Wait(token);
+                            await MacroPause.WaitWhilePausedAsync(instance.PauseEvent, token);
 
                             if (macro.LuaGenerator == null)
                                 break;
 
+                            FrameworkUnloadGuard.ThrowIfUnloading(macro.Macro.Name, token);
+                            // 刻意不把 token 交給 RunOnTick：排隊中被取消時，接續會就地跑在按停止的那個堆疊上。
                             var (macroComplete, result) = await Svc.Framework.RunOnTick(() =>
                             {
+                                token.ThrowIfCancellationRequested();
                                 var result = macro.LuaGenerator.Call();
                                 return (result.Length == 0, result);
                             });
 
                             if (macroComplete)
                                 break;
+
+                            // 這一步跑完才按的停止：yield 出來的指令也不再送出。
+                            token.ThrowIfCancellationRequested();
 
                             if (result.First() is not string text)
                             {
@@ -219,7 +229,24 @@ public class NLuaMacroEngine(LuaModuleManager moduleManager, CleanupManager clea
         }
         finally
         {
-            _activeLuaEnvironments.Remove(macro.Macro.Id, out var _);
+            // 只移除自己這一輪的環境：以 Id 為鍵，不能把同一支巨集下一輪登記的環境一起拿掉。
+            if (lua != null)
+                _activeLuaEnvironments.TryRemove(new KeyValuePair<string, Lua>(macro.Macro.Id, lua));
+
+            // Doing this manually since NLua is a very well written library
+            if (lua != null)
+            {
+                try
+                {
+                    // 停止可能就是這個環境裡的觸發器函式按的；還有 Lua 呼叫沒返回時釋放會讓遊戲崩潰，所以一律排到下一次框架更新。
+                    await Svc.Framework.RunOnTick(lua.Dispose);
+                }
+                catch (Exception ex)
+                {
+                    FrameworkLogger.Warning($"Error disposing Lua environment for macro {macro.Macro.Id}: {ex.Message}");
+                }
+            }
+
             macro.Dispose();
         }
     }
@@ -273,12 +300,14 @@ public class NLuaMacroEngine(LuaModuleManager moduleManager, CleanupManager clea
 
         var cleanupFunctions = GetCleanupFunctions(macro.Id);
         if (cleanupFunctions.Count == 0) return;
+        if (FrameworkUnloadGuard.ShouldSkip("巨集清理函式")) return;
 
         foreach (var functionName in cleanupFunctions)
         {
             try
             {
-                var results = lua.LoadEntryPointWrappedScript($@"{functionName}()");
+                // 按停止時接續落在執行緒池上，清理函式會讀遊戲狀態、呼叫別的插件，所以每一步都排回框架執行緒。
+                var results = await Svc.Framework.RunOnTick(() => lua.LoadEntryPointWrappedScript($@"{functionName}()"));
                 if (results.Length == 0 || results[0] is not LuaFunction func)
                 {
                     FrameworkLogger.Error($"Failed to load cleanup function {functionName}");
@@ -296,7 +325,7 @@ public class NLuaMacroEngine(LuaModuleManager moduleManager, CleanupManager clea
                             break;
                         }
 
-                        var result = func.Call();
+                        var result = await Svc.Framework.RunOnTick(() => func.Call());
                         if (result.Length == 0)
                         {
                             FrameworkLogger.Debug($"Cleanup function {functionName} completed");

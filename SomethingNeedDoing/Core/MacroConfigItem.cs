@@ -50,6 +50,47 @@ public class MacroConfigItem
     /// </summary>
     public string? ValidationMessage { get; set; }
 
+    /// <summary>
+    /// 把轉不成 <see cref="Type"/> 的值（例：type 是 int、default 或 min 空著）換成 0／關／不限制。
+    /// 設定頁畫每一列都直接轉型，留著的話整頁畫不出來；腳本中繼資料與設定檔讀進來時各呼叫一次。
+    /// </summary>
+    public void FixUnconvertible()
+    {
+        if (!Converts(DefaultValue))
+            DefaultValue = Type.ToLower() switch
+            {
+                "int" => 0,
+                "float" or "double" => 0f,
+                _ => false,
+            };
+        if (!Converts(Value))
+            Value = DefaultValue;
+        if (!Converts(MinValue))
+            MinValue = null;
+        if (!Converts(MaxValue))
+            MaxValue = null;
+    }
+
+    /// <summary><paramref name="value"/> 轉得成這一項的型別嗎；文字類一律可以。</summary>
+    public bool Converts(object? value)
+    {
+        try
+        {
+            _ = Type.ToLower() switch
+            {
+                "int" => Convert.ToInt32(value),
+                "float" or "double" => Convert.ToSingle(value),
+                "bool" or "boolean" => Convert.ToBoolean(value),
+                _ => value,
+            };
+            return true;
+        }
+        catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
+        {
+            return false;
+        }
+    }
+
     public bool IsValueDefault()
     {
         if (Value == null && DefaultValue == null)

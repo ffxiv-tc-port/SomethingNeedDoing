@@ -1,4 +1,5 @@
-﻿using SomethingNeedDoing.Core.Events;
+﻿using Newtonsoft.Json;
+using SomethingNeedDoing.Core.Events;
 using SomethingNeedDoing.Core.Interfaces;
 
 namespace SomethingNeedDoing.Core;
@@ -10,7 +11,12 @@ public class ConfigMacro : MacroBase
     public const string Root = "";
 
     /// <inheritdoc/>
-    public override string Id { get; } = Guid.NewGuid().ToString();
+    /// <remarks>唯讀屬性存檔時寫得出去、載入時收不回來，所以由私有欄位讀寫設定檔裡的 <c>Id</c>；別的巨集的相依項目用它指名這支巨集。</remarks>
+    [JsonIgnore]
+    public override string Id => _id;
+
+    [JsonProperty("Id", NullValueHandling = NullValueHandling.Ignore)]
+    private string _id = Guid.NewGuid().ToString();
 
     /// <inheritdoc/>
     public override string Name { get; set; } = string.Empty;

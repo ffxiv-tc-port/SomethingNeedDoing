@@ -42,7 +42,8 @@ public class WaitAddonCommand(string text, string addonName) : MacroCommandBase(
                     return result;
                 },
                 MaxWaitModifier?.MaxWaitMilliseconds > 0 ? MaxWaitModifier.MaxWaitMilliseconds : 5000,
-                CHECK_INTERVAL
+                CHECK_INTERVAL,
+                token
             );
         }
         catch (MacroTimeoutException)

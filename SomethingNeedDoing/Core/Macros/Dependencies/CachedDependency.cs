@@ -155,7 +155,13 @@ public abstract class CachedDependency : IMacroDependency
     }
 
     /// <inheritdoc/>
-    public abstract Task<bool> IsAvailableAsync();
+    /// <remarks>快取還有效就算可用：之後讀內容用的也是快取，離線或 GitHub 額度用完時巨集照樣能跑。</remarks>
+    public async Task<bool> IsAvailableAsync() => IsCacheValid() || await ExistsAtSourceAsync();
+
+    /// <summary>
+    /// Checks whether the remote source has the content.
+    /// </summary>
+    protected abstract Task<bool> ExistsAtSourceAsync();
 
     /// <inheritdoc/>
     public abstract Task<DependencyValidationResult> ValidateAsync();

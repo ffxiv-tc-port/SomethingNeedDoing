@@ -84,12 +84,12 @@ public static class ModifierDefinitions
     ];
 
     /// <summary>
-    /// Gets all modifier definitions (both SND-specific and game-supported).
+    /// Gets the modifier definitions used by /target, which also takes the game's party placeholders.
     /// </summary>
-    public static readonly ModifierDefinition[] AllModifiers =
+    public static readonly ModifierDefinition[] TargetModifiers =
     [
         .. SndModifiers,
-        new ModifierDefinition("party", @"<(?<party>[1-8])>",
+        new ModifierDefinition("partyindex", @"<(?<party>[1-8])>",
             match => match.Groups["party"].Value, isSndSpecific: false),
     ];
 

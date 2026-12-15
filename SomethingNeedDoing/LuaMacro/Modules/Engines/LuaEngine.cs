@@ -1,4 +1,5 @@
 using SomethingNeedDoing.Core.Events;
+using SomethingNeedDoing.Core.Interfaces;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -7,30 +8,20 @@ namespace SomethingNeedDoing.LuaMacro.Modules.Engines;
 /// <summary>
 /// Engine for executing Lua code.
 /// </summary>
-public class LuaEngine : IEngine
+public class LuaEngine(NLuaMacroEngine luaEngine, IMacro parent) : IEngine
 {
-    private readonly NLuaMacroEngine _luaEngine;
-
     public string Name => "NLua";
 
-    /// <inheritdoc/>
-    public event EventHandler<MacroExecutionRequestedEventArgs>? MacroExecutionRequested;
-
-    public LuaEngine(NLuaMacroEngine luaEngine)
-    {
-        _luaEngine = luaEngine;
-
-        // Forward macro execution requests from the Lua engine
-        luaEngine.MacroExecutionRequested += (sender, e) =>
-            MacroExecutionRequested?.Invoke(this, e);
-    }
+    /// <summary>這個引擎不會發出：底下的 <see cref="NLuaMacroEngine"/> 是單例，自己就把請求送給排程器。</summary>
+    public event EventHandler<MacroExecutionRequestedEventArgs>? MacroExecutionRequested { add { } remove { } }
 
     public async Task ExecuteAsync(string content, CancellationToken cancellationToken = default)
     {
         try
         {
-            var tempMacro = new TemporaryMacro(content);
-            await _luaEngine.StartMacro(tempMacro, cancellationToken);
+            var tempMacro = new TemporaryMacro(content) { Type = MacroType.Lua, Parent = parent };
+            using var instance = new DetachedMacroInstance(tempMacro);
+            await luaEngine.StartMacro(tempMacro, instance, cancellationToken);
         }
         catch (Exception ex)
         {

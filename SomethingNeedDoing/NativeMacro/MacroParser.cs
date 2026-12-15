@@ -17,6 +17,11 @@ public class MacroParser
         RegexOptions.Compiled | RegexOptions.IgnoreCase
     );
 
+    private static readonly Regex TargetModifierRegex = new(
+        ModifierDefinitions.BuildRegexPattern(ModifierDefinitions.TargetModifiers),
+        RegexOptions.Compiled | RegexOptions.IgnoreCase
+    );
+
     public List<IMacroCommand> Parse(string text) => [.. text.Split('\n')
         .Where(line => !string.IsNullOrWhiteSpace(line))
         .Select(ParseLine)];
@@ -47,10 +52,14 @@ public class MacroParser
         var modifiers = new List<ModifierInfo>();
         var textWithoutModifiers = text;
 
-        var matches = SndModifierRegex.Matches(text).Cast<Match>().Reverse();
+        // 隊伍佔位符只有 /target 由我們處理；其他指令原樣交給遊戲。
+        var isTarget = Regex.IsMatch(text, @"^\s*/target\s", RegexOptions.IgnoreCase);
+        var definitions = isTarget ? ModifierDefinitions.TargetModifiers : ModifierDefinitions.SndModifiers;
+
+        var matches = (isTarget ? TargetModifierRegex : SndModifierRegex).Matches(text).Cast<Match>().Reverse();
         foreach (var match in matches)
         {
-            var modifierDefinition = ModifierDefinitions.FindMatchingModifier(match, ModifierDefinitions.SndModifiers);
+            var modifierDefinition = ModifierDefinitions.FindMatchingModifier(match, definitions);
             if (modifierDefinition == null)
             {
                 FrameworkLogger.Warning($"Unknown SND modifier match: {match.Value}");
@@ -74,7 +83,7 @@ public class MacroParser
     /// <returns>The command parse info, or null if the text cannot be parsed.</returns>
     private CommandParseInfo? ParseCommandStructure(string text)
     {
-        var match = Regex.Match(text, @"^/(\w+)(?:\s+(.*))?$");
+        var match = Regex.Match(text, @"^/(\S+)(?:\s+(.*))?$");
         if (!match.Success)
             return null;
 
@@ -138,7 +147,10 @@ public class MacroParser
                 case WaitModifier waitMod:
                     command.WaitModifier = waitMod;
                     if (command is MacroCommandBase baseCommand)
+                    {
                         baseCommand.WaitDuration = waitMod.WaitDuration;
+                        baseCommand.MaxWaitDuration = waitMod.MaxWaitDuration;
+                    }
                     break;
                 case EchoModifier echoMod:
                     command.EchoModifier = echoMod;
@@ -164,7 +176,7 @@ public class MacroParser
                 case DistanceModifier distanceMod:
                     command.DistanceModifier = distanceMod;
                     break;
-                case ItemQualityModifier qualityMod:
+                case HqModifier qualityMod:
                     command.ItemQualityModifier = qualityMod;
                     break;
                 case ErrorIfModifier errorIfMod:
@@ -277,7 +289,25 @@ public class MacroParser
             return new WaitCommand(parameters) { WaitDuration = (int)(@double * 1000) };
         if (int.TryParse(parameters, CultureInfo.InvariantCulture, out var @int))
             return new WaitCommand(parameters) { WaitDuration = @int * 1000 };
+        if (Regex.IsMatch(parameters, @"^\d+(\.\d+)?-\d+(\.\d+)?\s*$"))
+        {
+            var (min, max) = ParseWaitRange(parameters);
+            return new WaitCommand(parameters) { WaitDuration = min, MaxWaitDuration = max };
+        }
         throw new MacroSyntaxError($"Invalid wait command: {parameters}");
+    }
+
+    /// <summary>
+    /// Parses "1.5" or "1-2" (seconds) into milliseconds; the maximum is 0 when no range is given.
+    /// </summary>
+    private static (int Min, int Max) ParseWaitRange(string text)
+    {
+        var bounds = text.Split('-').Select(s => (int)(float.Parse(s, CultureInfo.InvariantCulture) * 1000)).ToArray();
+        if (bounds.Length == 1)
+            return (bounds[0], 0);
+        if (bounds[1] < bounds[0])
+            throw new MacroSyntaxError(text, "Until value cannot be lower than the wait value");
+        return (bounds[0], bounds[1]);
     }
 
     private LoopCommand ParseLoopCommand(string parameters)
@@ -320,7 +350,7 @@ public class MacroParser
 
     private RequireCommand ParseRequireCommand(string parameters)
     {
-        var conditions = parameters.Split(',').Select(c => c.Trim()).ToArray();
+        var conditions = parameters.Split(',').Select(c => c.Trim().Trim('"')).ToArray();
         return new RequireCommand(parameters, conditions);
     }
 
@@ -405,16 +435,17 @@ public class MacroParser
     {
         return info.Name.ToLowerInvariant() switch
         {
-            "wait" => new WaitModifier(info.OriginalText, (int)(float.Parse(info.Parameter, CultureInfo.InvariantCulture) * 1000)),
+            "wait" when ParseWaitRange(info.Parameter) is var (min, max) => new WaitModifier(info.OriginalText, min, max),
             "echo" => new EchoModifier(info.OriginalText, true),
             "unsafe" => new UnsafeModifier(info.OriginalText, true),
-            "condition" => new ConditionModifier(info.OriginalText, [info.Parameter], false),
+            "condition" => new ConditionModifier(info.OriginalText,
+                info.Parameter.TrimStart('!').Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), info.Parameter.StartsWith('!')),
             "maxwait" => new MaxWaitModifier(info.OriginalText, (int)(float.Parse(info.Parameter, CultureInfo.InvariantCulture) * 1000)),
             "index" => new IndexModifier(info.OriginalText, int.Parse(info.Parameter)),
             "list" or "listindex" => new ListIndexModifier(info.OriginalText, int.Parse(info.Parameter)),
             "partyindex" => new PartyIndexModifier(info.OriginalText, int.Parse(info.Parameter)),
             "distance" => new DistanceModifier(info.OriginalText, float.Parse(info.Parameter, CultureInfo.InvariantCulture)),
-            "quality" => new ItemQualityModifier(info.OriginalText, int.Parse(info.Parameter) > 0),
+            "hq" => new HqModifier(info.OriginalText, true),
             "errorif" => new ErrorIfModifier(info.OriginalText, Enum.Parse<ErrorCondition>(info.Parameter, true)),
             _ => throw new MacroSyntaxError($"Unknown modifier: {info.Name}"),
         };

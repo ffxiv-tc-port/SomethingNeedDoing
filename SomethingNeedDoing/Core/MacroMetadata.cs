@@ -10,7 +10,13 @@ public class MacroMetadata
     /// <summary>
     /// Gets or sets any <see cref="TriggerEvent"/> that determine when a macro can automatically be triggered.
     /// </summary>
+    /// <remarks>只由使用者在設定頁勾選（或按「套用腳本要求的觸發器」）改變；解析腳本內容不會改它。</remarks>
     public List<TriggerEvent> TriggerEvents { get; set; } = [];
+
+    /// <summary>
+    /// 腳本中繼資料 <c>triggers</c> 列出的觸發器：只供設定頁顯示「這支腳本要求這些觸發器」，本身不會生效。
+    /// </summary>
+    public List<TriggerEvent> RequestedTriggerEvents { get; set; } = [];
 
     /// <summary>
     /// Gets or sets whether this macro should loop automatically during crafting.
@@ -68,6 +74,11 @@ public class MacroMetadata
     /// </summary>
     /// <remarks>string is the InternalName of a plugin that implements IDisableable</remarks>
     public string[] PluginsToDisable { get; set; } = [];
+
+    /// <summary>
+    /// 腳本中繼資料 <c>plugins_to_disable</c> 列出的插件。Git 匯入／更新只寫這裡、不動 <see cref="PluginsToDisable"/>，由使用者在設定頁確認套用。
+    /// </summary>
+    public string[] RequestedPluginsToDisable { get; set; } = [];
 
     /// <summary>
     /// Gets or sets the macro dependencies.

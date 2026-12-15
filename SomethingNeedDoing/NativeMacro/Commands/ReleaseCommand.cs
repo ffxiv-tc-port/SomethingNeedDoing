@@ -1,5 +1,4 @@
 ﻿using Dalamud.Game.ClientState.Keys;
-using ECommons.Automation;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -20,16 +19,8 @@ public class ReleaseCommand(string text, VirtualKey[] keys, VirtualKey[] modifie
     /// <inheritdoc/>
     public override async Task Execute(MacroContext context, CancellationToken token)
     {
-        if (modifiers.Length == 0)
-        {
-            foreach (var key in keys)
-                WindowsKeypress.SendKeyRelease(key, null);
-        }
-        else
-        {
-            foreach (var key in keys)
-                WindowsKeypress.SendKeyRelease(key, modifiers);
-        }
+        foreach (var key in keys)
+            HeldKeys.Release(key, modifiers);
 
         await PerformWait(token);
     }

@@ -1,5 +1,4 @@
 using SomethingNeedDoing.Core.Interfaces;
-using System.Text.RegularExpressions;
 
 namespace SomethingNeedDoing.NativeMacro.Modifiers;
 
@@ -44,35 +43,8 @@ public enum ErrorCondition
 )]
 public class ErrorIfModifier(string text, ErrorCondition condition) : MacroModifierBase(text)
 {
-    private static readonly Regex Regex = new(@"(?<modifier><errorif\.(?<condition>[^>]+)>)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
     /// <summary>
     /// Gets the error condition to check for.
     /// </summary>
     public ErrorCondition Condition { get; } = condition;
-
-    /// <summary>
-    /// Tries to parse an error if modifier from the given text.
-    /// </summary>
-    public static bool TryParse(ref string text, out IMacroModifier modifier)
-    {
-        var match = Regex.Match(text);
-        var success = match.Success;
-
-        if (success)
-        {
-            var group = match.Groups["modifier"];
-            text = text.Remove(group.Index, group.Length);
-            var conditionStr = match.Groups["condition"].Value;
-
-            if (Enum.TryParse<ErrorCondition>(conditionStr, true, out var condition))
-            {
-                modifier = new ErrorIfModifier(match.Value, condition);
-                return true;
-            }
-        }
-
-        modifier = new ErrorIfModifier(string.Empty, ErrorCondition.ActionTimeout);
-        return false;
-    }
 }

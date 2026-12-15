@@ -25,6 +25,11 @@ public abstract class MacroCommandBase(string text) : IMacroCommand
     public int WaitDuration { get; set; }
 
     /// <summary>
+    /// Gets the upper bound in milliseconds when the wait was written as a range; 0 otherwise.
+    /// </summary>
+    public int MaxWaitDuration { get; set; }
+
+    /// <summary>
     /// Gets whether this command must run on the framework thread.
     /// </summary>
     public abstract bool RequiresFrameworkThread { get; }
@@ -57,7 +62,7 @@ public abstract class MacroCommandBase(string text) : IMacroCommand
     public DistanceModifier? DistanceModifier { get; set; }
 
     /// <inheritdoc/>
-    public ItemQualityModifier? ItemQualityModifier { get; set; }
+    public HqModifier? ItemQualityModifier { get; set; }
 
     /// <inheritdoc/>
     public ErrorIfModifier? ErrorIfModifier { get; set; }
@@ -70,7 +75,9 @@ public abstract class MacroCommandBase(string text) : IMacroCommand
     /// </summary>
     protected async Task PerformWait(CancellationToken token)
     {
-        if (WaitDuration > 0)
-            await Task.Delay(WaitDuration, token);
+        // 寫成範圍的等待每次執行各取一個值（迴圈裡每一圈都不同）。
+        var duration = MaxWaitDuration > WaitDuration ? Random.Shared.Next(WaitDuration, MaxWaitDuration + 1) : WaitDuration;
+        if (duration > 0)
+            await Task.Delay(duration, token);
     }
 }

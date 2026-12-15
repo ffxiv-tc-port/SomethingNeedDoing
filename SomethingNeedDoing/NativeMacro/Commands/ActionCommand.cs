@@ -37,13 +37,10 @@ public class ActionCommand(string text, string actionName) : MacroCommandBase(te
         var craftAction = Game.Crafting.FindCraftActionByNameAndJob(actionName, Player.Job);
         await context.RunOnFramework(() =>
         {
-            if (ConditionModifier?.Conditions.FirstOrDefault() is { } cnd)
+            if (ConditionModifier is { } required && Game.Crafting.GetCondition().ToString() is var current && !required.Allows(current))
             {
-                if (!Game.Crafting.GetCondition().ToString().EqualsIgnoreCase(cnd))
-                {
-                    FrameworkLogger.Debug($"Condition skip: condition is {Game.Crafting.GetCondition()}, required condition is {cnd}");
-                    return;
-                }
+                FrameworkLogger.Debug($"Condition skip: condition is {current}, required {required.ModifierText}");
+                return;
             }
 
             if (craftAction is { })
@@ -63,7 +60,7 @@ public class ActionCommand(string text, string actionName) : MacroCommandBase(te
                     }
                 }
 
-                if (C.QualitySkip && Game.Crafting.IsMaxQuality() && craftAction.IncreasesQuality)
+                if (C.QualitySkip && Game.Crafting.IsMaxQuality() && craftAction.IncreasesQuality && !craftAction.IncreasesProgress) // 同時推進度的技能不能跳過
                 {
                     FrameworkLogger.Debug($"Max quality skip: {CommandText}");
                     return;
@@ -88,7 +85,9 @@ public class ActionCommand(string text, string actionName) : MacroCommandBase(te
                 using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, token);
                 await craftingComplete.Task.WaitAsync(linkedCts.Token);
             }
-            catch (TimeoutException)
+            // 契約：五秒逾時由 Task.WaitAsync(token) 發出 ⇒ 擲的是 TaskCanceledException，不是 TimeoutException。
+            // 巨集自己的 token 被取消（使用者按停止、卸載）不算逾時，原樣往外冒。
+            catch (Exception ex) when (ex is TimeoutException || (ex is OperationCanceledException && !token.IsCancellationRequested))
             {
                 if (C.StopOnError || ErrorIfModifier?.Condition == Modifiers.ErrorCondition.ActionTimeout)
                     throw new MacroTimeoutException("Did not receive a timely response");
@@ -99,7 +98,7 @@ public class ActionCommand(string text, string actionName) : MacroCommandBase(te
             }
         }
 
-        if (WaitDuration > 0 && actionExecuted)
+        if (actionExecuted)
             await PerformWait(token);
     }
 }

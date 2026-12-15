@@ -19,5 +19,5 @@ public class WaitCommand(string text) : MacroCommandBase(text)
     public override bool RequiresFrameworkThread => false;
 
     /// <inheritdoc/>
-    public override async Task Execute(MacroContext context, CancellationToken token) => await Task.Delay(WaitDuration, token);
+    public override async Task Execute(MacroContext context, CancellationToken token) => await PerformWait(token);
 }

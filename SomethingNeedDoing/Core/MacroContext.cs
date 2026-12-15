@@ -1,5 +1,6 @@
 ﻿using SomethingNeedDoing.Core.Events;
 using SomethingNeedDoing.Core.Interfaces;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace SomethingNeedDoing.Core;
@@ -69,12 +70,12 @@ public class MacroContext(IMacro macro)
     /// <summary>
     /// Waits for a condition to be met with timeout.
     /// </summary>
-    public async Task WaitForCondition(Func<bool> condition, int timeout, int interval = 250)
+    public async Task WaitForCondition(Func<bool> condition, int timeout, int interval, CancellationToken token)
     {
         var elapsed = 0;
         while (!condition() && elapsed < timeout)
         {
-            await Task.Delay(interval);
+            await Task.Delay(interval, token);
             elapsed += interval;
         }
         if (elapsed >= timeout)

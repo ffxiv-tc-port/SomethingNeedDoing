@@ -29,6 +29,9 @@ public class TemporaryMacro : MacroBase
     /// <inheritdoc/>
     public override MacroMetadata Metadata { get; set; } = new();
 
+    /// <summary>起這支子巨集的巨集；獨立執行的沒有。</summary>
+    public IMacro? Parent { get; init; }
+
     public TemporaryMacro(string content, string? id = null)
     {
         Id = id ?? Guid.NewGuid().ToString();
@@ -39,6 +42,7 @@ public class TemporaryMacro : MacroBase
     {
         Id = id ?? Guid.NewGuid().ToString();
         Content = content;
+        Parent = parent;
         hierarchyManager.RegisterTemporaryMacro(parent, this);
     }
 

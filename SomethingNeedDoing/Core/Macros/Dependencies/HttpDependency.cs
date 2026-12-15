@@ -38,7 +38,7 @@ public class HttpDependency : CachedDependency
     }
 
     /// <inheritdoc/>
-    public override async Task<bool> IsAvailableAsync()
+    protected override async Task<bool> ExistsAtSourceAsync()
     {
         try
         {

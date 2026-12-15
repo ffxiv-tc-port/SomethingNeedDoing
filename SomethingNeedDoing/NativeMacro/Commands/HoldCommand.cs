@@ -1,5 +1,4 @@
 ﻿using Dalamud.Game.ClientState.Keys;
-using ECommons.Automation;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -20,16 +19,8 @@ public class HoldCommand(string text, VirtualKey[] keys, VirtualKey[] modifiers)
     /// <inheritdoc/>
     public override async Task Execute(MacroContext context, CancellationToken token)
     {
-        if (modifiers.Length == 0)
-        {
-            foreach (var key in keys)
-                WindowsKeypress.SendKeyHold(key, null);
-        }
-        else
-        {
-            foreach (var key in keys)
-                WindowsKeypress.SendKeyHold(key, modifiers);
-        }
+        foreach (var key in keys)
+            HeldKeys.Hold(context.Macro, key, modifiers);
 
         await PerformWait(token);
     }

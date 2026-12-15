@@ -43,7 +43,7 @@ public class GitDependency : CachedDependency
     }
 
     /// <inheritdoc/>
-    public override async Task<bool> IsAvailableAsync()
+    protected override async Task<bool> ExistsAtSourceAsync()
     {
         if (_gitService == null)
             throw new InvalidOperationException("GitService not set. Call SetGitService() before using this dependency.");

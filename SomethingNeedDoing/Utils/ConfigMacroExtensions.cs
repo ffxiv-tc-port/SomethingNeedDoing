@@ -1,5 +1,6 @@
 ﻿using SomethingNeedDoing.Core.Events;
 using SomethingNeedDoing.Core.Interfaces;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace SomethingNeedDoing.Utils;
@@ -105,12 +106,12 @@ public static class ConfigMacroExtensions
                     try
                     {
                         var regex = new Regex(cfg.Value.ValidationPattern);
-                        if (!regex.IsMatch(cfg.Value.ToString() ?? string.Empty))
+                        if (!regex.IsMatch(Convert.ToString(cfg.Value.Value, CultureInfo.InvariantCulture) ?? string.Empty))
                             return false;
                     }
                     catch
                     {
-                        Svc.Log.Error($"Unable to validate config value [{cfg.Value}] against pattern [{cfg.Value.ValidationPattern}]");
+                        Svc.Log.Error($"Unable to validate config value [{cfg.Value.Value}] against pattern [{cfg.Value.ValidationPattern}]");
                         return false;
                     }
                 }

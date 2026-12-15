@@ -212,7 +212,10 @@ public static class ImGuiUtils
         var storageId = ImGui.GetID($"##{id}_open");
         var isOpen = ImGui.GetStateStorage().GetBool(storageId, false);
 
-        ImGui.TextColored(ImGuiColors.DalamudGrey, isOpen ? "▼" : "▶");
+        // 台服預設字型沒有 U+25B6（畫成缺字符號），箭頭改用圖示字型。
+        ImGui.PushFont(UiBuilder.IconFont);
+        ImGui.TextColored(ImGuiColors.DalamudGrey, (isOpen ? FontAwesomeIcon.CaretDown : FontAwesomeIcon.CaretRight).ToIconString());
+        ImGui.PopFont();
 
         if (ImGui.IsItemClicked())
         {

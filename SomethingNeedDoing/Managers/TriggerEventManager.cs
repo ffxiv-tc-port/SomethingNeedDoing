@@ -1,5 +1,8 @@
+using Dalamud.Game.Addon.Lifecycle;
+using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using SomethingNeedDoing.Core.Events;
 using SomethingNeedDoing.Core.Interfaces;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace SomethingNeedDoing.Managers;
@@ -15,6 +18,11 @@ namespace SomethingNeedDoing.Managers;
 /// <param name="eventType">The trigger event this function handles.</param>
 public class TriggerFunction(IMacro macro, string functionName, TriggerEvent eventType)
 {
+    // 視窗名稱本身可以帶底線（_ActionBar），所以最後一段才是事件。
+    private readonly Match? _addonFunction = eventType == TriggerEvent.OnAddonEvent
+        ? Regex.Match(functionName, @"^OnAddonEvent_(?<addon>.+)_(?<event>[^_]+)$", RegexOptions.IgnoreCase)
+        : null;
+
     /// <summary>
     /// Gets the macro containing this function.
     /// </summary>
@@ -31,18 +39,18 @@ public class TriggerFunction(IMacro macro, string functionName, TriggerEvent eve
     public TriggerEvent EventType { get; } = eventType;
 
     /// <summary>
-    /// Gets the addon name for OnAddonEvent triggers.
+    /// Gets the addon name for OnAddonEvent triggers: from the function name, otherwise from the macro's addon event settings.
     /// </summary>
-    public string? AddonName { get; } = eventType == TriggerEvent.OnAddonEvent && functionName.StartsWith("OnAddonEvent_")
-        ? functionName.Split('_')[1]
-        : null;
+    public string? AddonName => _addonFunction is { Success: true } match ? match.Groups["addon"].Value : AddonConfig?.AddonName;
 
     /// <summary>
-    /// Gets the event type for OnAddonEvent triggers.
+    /// Gets the event type for OnAddonEvent triggers; null when the function name carries an unknown one.
     /// </summary>
-    public string? AddonEventType { get; } = eventType == TriggerEvent.OnAddonEvent && functionName.StartsWith("OnAddonEvent_")
-        ? functionName.Split('_')[2]
-        : null;
+    public AddonEvent? AddonEventType => _addonFunction is { Success: true } match
+        ? Enum.TryParse<AddonEvent>(match.Groups["event"].Value, true, out var type) ? type : null
+        : AddonConfig?.EventType;
+
+    private AddonEventConfig? AddonConfig => EventType == TriggerEvent.OnAddonEvent ? Macro.Metadata.AddonEventConfig : null;
 
     /// <inheritdoc/>
     public override bool Equals(object? obj)
@@ -58,6 +66,10 @@ public class TriggerFunction(IMacro macro, string functionName, TriggerEvent eve
 public class TriggerEventManager : IDisposable
 {
     public Dictionary<TriggerEvent, List<TriggerFunction>> EventHandlers { get; } = [];
+
+    /// <summary>目前向 Dalamud 登記的視窗事件；內容一律由 <see cref="SyncAddonListeners"/> 決定，本身也當鎖用。</summary>
+    private readonly HashSet<(AddonEvent Type, string Addon)> _addonListeners = [];
+    private bool _disposed;
 
     /// <summary>
     /// Event raised when a trigger event occurs.
@@ -82,6 +94,7 @@ public class TriggerEventManager : IDisposable
         var triggerFunction = new TriggerFunction(macro, string.Empty, eventType);
         if (!EventHandlers[eventType].Contains(triggerFunction))
             EventHandlers[eventType].Add(triggerFunction);
+        SyncAddonListeners();
     }
 
     /// <summary>
@@ -91,27 +104,6 @@ public class TriggerEventManager : IDisposable
     /// <param name="functionName">The name of the function to register.</param>
     public void RegisterFunctionTrigger(IMacro macro, string functionName)
     {
-        // Check for OnAddonEvent function name pattern
-        if (functionName.StartsWith("OnAddonEvent_"))
-        {
-            var parts = functionName.Split('_');
-            if (parts.Length == 3) // OnAddonEvent_AddonName_EventType
-            {
-                if (!EventHandlers.ContainsKey(TriggerEvent.OnAddonEvent))
-                    EventHandlers[TriggerEvent.OnAddonEvent] = [];
-
-                var triggerFunction = new TriggerFunction(macro, functionName, TriggerEvent.OnAddonEvent);
-                if (EventHandlers[TriggerEvent.OnAddonEvent].Contains(triggerFunction))
-                {
-                    FrameworkLogger.Debug($"Function trigger already registered for macro {macro.Name} function {functionName} (Addon: {parts[1]}, Event: {parts[2]})");
-                    return;
-                }
-                FrameworkLogger.Debug($"Registering OnAddonEvent trigger for macro {macro.Name} function {functionName} (Addon: {parts[1]}, Event: {parts[2]})");
-                EventHandlers[TriggerEvent.OnAddonEvent].Add(triggerFunction);
-                return;
-            }
-        }
-
         // Check if the function name starts with any trigger event name
         foreach (var eventType in Enum.GetValues<TriggerEvent>())
         {
@@ -130,6 +122,7 @@ public class TriggerEventManager : IDisposable
                 }
                 FrameworkLogger.Debug($"Registering trigger event {eventType} for macro {macro.Name} function {functionName}");
                 EventHandlers[eventType].Add(triggerFunction);
+                SyncAddonListeners();
                 return;
             }
         }
@@ -144,6 +137,7 @@ public class TriggerEventManager : IDisposable
     {
         if (EventHandlers.TryGetValue(eventType, out var value))
             value.RemoveAll(tf => tf.Macro.Id == macro.Id && string.IsNullOrEmpty(tf.FunctionName));
+        SyncAddonListeners();
     }
 
     /// <summary>
@@ -153,22 +147,6 @@ public class TriggerEventManager : IDisposable
     /// <param name="functionName">The name of the function to unregister.</param>
     public void UnregisterFunctionTrigger(IMacro macro, string functionName)
     {
-        // Check for OnAddonEvent function name pattern
-        if (functionName.StartsWith("OnAddonEvent_"))
-        {
-            var parts = functionName.Split('_');
-            if (parts.Length == 3) // OnAddonEvent_AddonName_EventType
-            {
-                if (EventHandlers.TryGetValue(TriggerEvent.OnAddonEvent, out var value))
-                {
-                    var removed = value.RemoveAll(tf => tf.Macro.Id == macro.Id && tf.FunctionName == functionName);
-                    if (removed > 0)
-                        FrameworkLogger.Debug($"Unregistering OnAddonEvent trigger for macro {macro.Name} function {functionName}");
-                }
-                return;
-            }
-        }
-
         // Check if the function name starts with any trigger event name
         foreach (var eventType in Enum.GetValues<TriggerEvent>())
         {
@@ -182,6 +160,7 @@ public class TriggerEventManager : IDisposable
                     if (removed > 0)
                         FrameworkLogger.Debug($"Unregistering trigger event {eventType} for macro {macro.Name} function {functionName}");
                 }
+                SyncAddonListeners();
                 return;
             }
         }
@@ -195,6 +174,37 @@ public class TriggerEventManager : IDisposable
     {
         foreach (var handlers in EventHandlers.Values)
             handlers.RemoveAll(tf => tf.Macro.Id == macro.Id);
+        SyncAddonListeners();
+    }
+
+    /// <summary>
+    /// 讓向 Dalamud 登記的視窗事件等於登記表需要的那些；同一組視窗與事件只登記一次，多支巨集共用。
+    /// </summary>
+    private void SyncAddonListeners()
+    {
+        lock (_addonListeners)
+        {
+            if (_disposed) return;
+            var wanted = EventHandlers.TryGetValue(TriggerEvent.OnAddonEvent, out var handlers)
+                ? handlers.ToList().Where(h => h.AddonEventType is not null && !string.IsNullOrWhiteSpace(h.AddonName)).Select(h => (h.AddonEventType!.Value, h.AddonName!)).ToHashSet()
+                : [];
+
+            foreach (var (type, addon) in _addonListeners.Except(wanted).ToList())
+            {
+                Svc.AddonLifecycle.UnregisterListener(type, addon, OnAddonEvent);
+                _addonListeners.Remove((type, addon));
+            }
+            foreach (var (type, addon) in wanted.Where(_addonListeners.Add))
+                Svc.AddonLifecycle.RegisterListener(type, addon, OnAddonEvent);
+        }
+    }
+
+    // 延到下一次框架更新才執行：當場執行等於在遊戲開關視窗的途中、甚至另一段 Lua 裡重入。
+    // args 是共用物件、裡面是原生指標，離開這個回呼就不能用，所以只帶名稱與事件。
+    private void OnAddonEvent(AddonEvent type, AddonArgs args)
+    {
+        var eventData = new Dictionary<string, object> { { "type", type }, { "addonName", args.AddonName } };
+        Svc.Framework.RunOnTick(() => RaiseTriggerEvent(TriggerEvent.OnAddonEvent, eventData));
     }
 
     /// <summary>
@@ -212,20 +222,15 @@ public class TriggerEventManager : IDisposable
         {
             try
             {
-                // For OnAddonEvent, check if the addon name and event type match
-                if (eventType == TriggerEvent.OnAddonEvent && data is { } eventData)
-                {
-                    var addonName = eventData.GetType().GetProperty("AddonName")?.GetValue(eventData) as string;
-                    var addonEventType = eventData.GetType().GetProperty("EventType")?.GetValue(eventData) as string;
-
-                    if (addonName != triggerFunction.AddonName || addonEventType != triggerFunction.AddonEventType)
-                        continue;
-                }
+                if (eventType == TriggerEvent.OnAddonEvent && data is Dictionary<string, object> addonEvent
+                    && (!Equals(addonEvent["addonName"], triggerFunction.AddonName) || !Equals(addonEvent["type"], triggerFunction.AddonEventType)))
+                    continue;
 
                 if (string.IsNullOrEmpty(triggerFunction.FunctionName))
                 {
                     // Macro-level trigger: raise the event for the entire macro
-                    FrameworkLogger.Verbose($"Raising trigger event {eventType} for macro {triggerFunction.Macro.Name}");
+                    if (FrameworkLogger.VerboseEnabled)
+                        FrameworkLogger.Verbose($"Raising trigger event {eventType} for macro {triggerFunction.Macro.Name}");
                     TriggerEventOccurred?.Invoke(triggerFunction.Macro, args);
                 }
                 else
@@ -233,7 +238,8 @@ public class TriggerEventManager : IDisposable
                     // For function-level triggers, request function execution via event (doing this to avoid circular dependencies)
                     if (triggerFunction.Macro.Type == MacroType.Lua)
                     {
-                        FrameworkLogger.Verbose($"Requesting function execution for {triggerFunction.FunctionName} in macro {triggerFunction.Macro.Name}");
+                        if (FrameworkLogger.VerboseEnabled)
+                            FrameworkLogger.Verbose($"Requesting function execution for {triggerFunction.FunctionName} in macro {triggerFunction.Macro.Name}");
                         FunctionExecutionRequested?.Invoke(this, new FunctionExecutionRequestedEventArgs(triggerFunction.Macro.Id, triggerFunction.FunctionName, args));
                     }
                     else
@@ -251,5 +257,13 @@ public class TriggerEventManager : IDisposable
     /// <summary>
     /// Disposes of the trigger event manager.
     /// </summary>
-    public void Dispose() => EventHandlers.Clear();
+    public void Dispose()
+    {
+        lock (_addonListeners)
+        {
+            _disposed = true;
+            Svc.AddonLifecycle.UnregisterListener(OnAddonEvent);
+        }
+        EventHandlers.Clear();
+    }
 }

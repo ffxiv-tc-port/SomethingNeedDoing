@@ -1,4 +1,5 @@
 ﻿using Dalamud.Game.ClientState.Objects.Types;
+using ECommons.GameFunctions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -12,7 +13,7 @@ namespace SomethingNeedDoing.NativeMacro.Commands;
 [GenericDoc(
     "Target a game object by name",
     ["targetName"],
-    ["/target \"Target Name\"", "/target \"Target Name\" <errorif.targetnotfound>", "/target \"Target Name\" <1>"]
+    ["/target \"Target Name\"", "/target \"Target Name\" <errorif.targetnotfound>", "/target <1>"]
 )]
 public class TargetCommand(string text, string targetName) : MacroCommandBase(text)
 {
@@ -27,7 +28,7 @@ public class TargetCommand(string text, string targetName) : MacroCommandBase(te
             FrameworkLogger.Verbose($"Searching for target [{targetName}] with modifiers: idx:{IndexModifier?.Index.ToString() ?? "null"}, party:{PartyIndexModifier?.Index.ToString() ?? "null"}, list:{ListIndexModifier?.Index.ToString() ?? "null"}");
             IGameObject? target;
             if (PartyIndexModifier is { Index: var index })
-                target = Svc.Party[index - 1]?.GameObject;
+                target = ResolvePartyMember(index);
             else
                 target = Svc.Objects.OrderBy(o => Player.DistanceTo(o))
                         .Where(obj => obj.Name.TextValue.Contains(targetName, StringComparison.InvariantCultureIgnoreCase) && obj.IsTargetable && (IndexModifier == null || IndexModifier.Index <= 0 || obj.ObjectIndex == IndexModifier.Index))
@@ -43,4 +44,8 @@ public class TargetCommand(string text, string targetName) : MacroCommandBase(te
 
         await PerformWait(token);
     }
+
+    // 由遊戲自己解析 <1>～<8>：Svc.Party 的順序和隊伍列表不同，單人時還是空的。
+    private static unsafe IGameObject? ResolvePartyMember(int index)
+        => ExtendedPronoun.Resolve($"<{index}>") is var member && member != null ? Svc.Objects.CreateObjectReference((nint)member) : null;
 }
