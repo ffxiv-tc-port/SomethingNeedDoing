@@ -26,82 +26,17 @@ internal static unsafe class GameStatics
 
     // ── The static address is the object itself: non-null whenever it is resolved. ──
 
-    public static UIState* TryUIState()
-    {
-        var instance = UIState.StaticAddressPointers.pInstance;
-        Resolved(instance, "UIState.Instance");
-        return instance;
-    }
-
-    public static ContentsFinder* TryContentsFinder()
-    {
-        var instance = ContentsFinder.StaticAddressPointers.pInstance;
-        Resolved(instance, "ContentsFinder.Instance");
-        return instance;
-    }
-
-    public static Telepo* TryTelepo()
-    {
-        var instance = Telepo.StaticAddressPointers.pInstance;
-        Resolved(instance, "Telepo.Instance");
-        return instance;
-    }
-
-    public static ActionManager* TryActionManager()
-    {
-        var instance = ActionManager.StaticAddressPointers.pInstance;
-        Resolved(instance, "ActionManager.Instance");
-        return instance;
-    }
-
-    public static InventoryManager* TryInventoryManager()
-    {
-        var instance = InventoryManager.StaticAddressPointers.pInstance;
-        Resolved(instance, "InventoryManager.Instance");
-        return instance;
-    }
-
-    public static PlayerState* TryPlayerState()
-    {
-        var instance = PlayerState.StaticAddressPointers.pInstance;
-        Resolved(instance, "PlayerState.Instance");
-        return instance;
-    }
-
-    public static QuestManager* TryQuestManager()
-    {
-        var instance = QuestManager.StaticAddressPointers.pInstance;
-        Resolved(instance, "QuestManager.Instance");
-        return instance;
-    }
-
-    public static MonsterNoteManager* TryMonsterNoteManager()
-    {
-        var instance = MonsterNoteManager.StaticAddressPointers.pInstance;
-        Resolved(instance, "MonsterNoteManager.Instance");
-        return instance;
-    }
-
-    public static GameObjectManager* TryGameObjectManager()
-    {
-        var instance = GameObjectManager.StaticAddressPointers.pInstance;
-        Resolved(instance, "GameObjectManager.Instance");
-        return instance;
-    }
-
-    public static TargetSystem* TryTargetSystem()
-    {
-        var instance = TargetSystem.StaticAddressPointers.pInstance;
-        Resolved(instance, "TargetSystem.Instance");
-        return instance;
-    }
-
-    public static GameMain* TryGameMain()
-    {
-        var instance = GameMain.StaticAddressPointers.pInstance;
-        Resolved(instance, "GameMain.Instance");
-        return instance;
-    }
+    public static UIState* TryUIState() => Checked(UIState.StaticAddressPointers.pInstance, "UIState.Instance");
+    public static ContentsFinder* TryContentsFinder() => Checked(ContentsFinder.StaticAddressPointers.pInstance, "ContentsFinder.Instance");
+    public static Telepo* TryTelepo() => Checked(Telepo.StaticAddressPointers.pInstance, "Telepo.Instance");
+    public static ActionManager* TryActionManager() => Checked(ActionManager.StaticAddressPointers.pInstance, "ActionManager.Instance");
+    public static InventoryManager* TryInventoryManager() => Checked(InventoryManager.StaticAddressPointers.pInstance, "InventoryManager.Instance");
+    public static PlayerState* TryPlayerState() => Checked(PlayerState.StaticAddressPointers.pInstance, "PlayerState.Instance");
+    public static QuestManager* TryQuestManager() => Checked(QuestManager.StaticAddressPointers.pInstance, "QuestManager.Instance");
+    public static MonsterNoteManager* TryMonsterNoteManager() => Checked(MonsterNoteManager.StaticAddressPointers.pInstance, "MonsterNoteManager.Instance");
+    public static GameObjectManager* TryGameObjectManager() => Checked(GameObjectManager.StaticAddressPointers.pInstance, "GameObjectManager.Instance");
+    public static TargetSystem* TryTargetSystem() => Checked(TargetSystem.StaticAddressPointers.pInstance, "TargetSystem.Instance");
+    public static GameMain* TryGameMain() => Checked(GameMain.StaticAddressPointers.pInstance, "GameMain.Instance");
 
     // ── The static address is a slot holding the pointer: also null while the game has not created the object. ──
 
@@ -150,6 +85,12 @@ internal static unsafe class GameStatics
         var manager = TryInventoryManager();
         if (manager == null || !Resolved(InventoryManager.MemberFunctionPointers.GetInventoryContainer, "InventoryManager.GetInventoryContainer")) return null;
         return manager->GetInventoryContainer(type);
+    }
+
+    private static T* Checked<T>(T* instance, string name) where T : unmanaged
+    {
+        Resolved(instance, name);
+        return instance;
     }
 
     /// <summary>True when <paramref name="address"/> (a static address or a member function pointer) was resolved.</summary>
